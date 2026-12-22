@@ -195,6 +195,8 @@ class KPIFormula(Base):
     formula_type: Mapped[str] = mapped_column(String(40), default="direct")
     expression: Mapped[str] = mapped_column(Text, default="valor")
     input_schema: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    data_source_type: Mapped[str] = mapped_column(String(30), default="manual")
+    data_source_config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
