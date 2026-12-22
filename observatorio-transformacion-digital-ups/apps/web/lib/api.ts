@@ -187,6 +187,28 @@ export function createInitiative(payload: any) {
   });
 }
 
+export function configureInitiativeMetrics(code: string, payload: any) {
+  return json<{ ok: boolean; initiative_code: string; key_result_codes: string[]; kpi_codes: string[] }>(
+    `${API}/admin/initiatives/${encodeURIComponent(code)}/metrics`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function recordKpiMeasurement(code: string, kpiCode: string, inputs: Record<string, number>, note: string) {
+  return json<{ ok: boolean; measurement_id: number; kpi_code: string; measured_value: number; normalized: number; measured_at: string }>(
+    `${API}/management/initiatives/${encodeURIComponent(code)}/kpis/${encodeURIComponent(kpiCode)}/measurements`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ inputs, note }),
+    },
+  );
+}
+
 
 // API catalog and schedule-based maturity projection
 export function getApiCatalog() {

@@ -127,8 +127,31 @@ export type EvidenceUpload = {
   download_url: string;
 };
 
+export type InitiativeKPI = {
+  id: number;
+  code: string;
+  title: string;
+  objective_code?: string | null;
+  dimension_code?: string | null;
+  direction: 'higher_is_better' | 'lower_is_better';
+  current: number;
+  target: number;
+  unit: string;
+  weight: number;
+  normalized: number;
+  kr_codes: string[];
+  formula: {
+    type: 'direct' | 'percentage' | 'ratio' | 'difference' | 'reduction_percentage';
+    expression: string;
+    required_inputs: string[];
+    data_source_type: string;
+  };
+};
+
 export type ManagedInitiative = Initiative & {
   uploads?: EvidenceUpload[];
+  kpis?: InitiativeKPI[];
+  key_result_codes?: string[];
 };
 
 export type AdminUser = AuthUser & {
@@ -140,6 +163,9 @@ export type InitiativeTemplate = {
   notion_template_fields: string[];
   objectives: Array<{ code: string; legacy_code?: string | null; name: string }>;
   dimensions: Array<{ code: string; name: string }>;
+  key_results: Array<{ code: string; objective_code?: string | null; title: string; direction: string; current: number; target: number; unit: string; weight: number }>;
+  kpis: Array<{ code: string; objective_code?: string | null; dimension_code?: string | null; title: string; direction: string; current: number; target: number; unit: string; weight: number }>;
+  formula_types: Array<'direct' | 'percentage' | 'ratio' | 'difference' | 'reduction_percentage'>;
   state_options: string[];
   priority_options: string[];
   contribution_levels: number[];

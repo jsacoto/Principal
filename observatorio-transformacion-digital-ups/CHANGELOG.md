@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.2.0 - Notion vigente + trazabilidad OKR/KPI y cálculo automático
+
+- Revisada la cartera Notion vigente con 29 iniciativas y actualizado el avance publicado al 2026-12-22.
+- Corregida la precedencia del avance: un porcentaje Notion más reciente reemplaza verificaciones antiguas derivadas de actividades, sin pisar una verificación manual posterior.
+- Las iniciativas nuevas y existentes pueden vincular KR/OKR y KPI.
+- Los administradores pueden seleccionar KPI existentes o crear nuevos KPI con fórmula segura predefinida.
+- Fórmulas soportadas: valor directo, porcentaje, razón, diferencia y reducción porcentual.
+- Se almacenan mediciones KPI históricas, datos fuente, usuario, fecha y observación.
+- Una nueva medición recalcula el KPI, su cumplimiento normalizado y los KR/OKR vinculados; IOC, IKO e IGTD reflejan el cambio en la siguiente consulta.
+- Los KPI operativos creados/medidos desde la plataforma tienen precedencia analítica sobre KPI mock de demostración.
+- Preparada la estructura de fuente de datos KPI para captura manual y futuras integraciones API/SQL.
+- Plataforma identificada como versión 3.2.0.
+
+
 ## 3.1.1 - Revisión de mejoras adjuntas y contrato matemático
 
 - Revisada la versión adjunta `ups-digital-observatory-v3.zip` frente a la rama vigente.

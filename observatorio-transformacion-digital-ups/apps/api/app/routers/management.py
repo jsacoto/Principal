@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
+from ..engine import normalize_kpi
 from ..database import get_db
 from ..models import (
     Activity,
@@ -19,13 +20,18 @@ from ..models import (
     EvidenceUpload,
     Initiative,
     InitiativeDimension,
+    KPI,
+    KPIFormula,
+    KPIMeasurement,
+    KeyResult,
     TraceabilityRecord,
     User,
     UserInitiativePermission,
 )
 from ..routers.initiatives import base_stmt, serialize
-from ..schemas import ActivityUpdateRequest
+from ..schemas import ActivityUpdateRequest, KPIMeasurementRequest
 from ..services.auth import ensure_initiative_access, get_current_user, permitted_initiative_codes
+from ..services.kpi_automation import FORMULA_LABELS, formula_inputs, record_measurement
 
 router = APIRouter(prefix="/management", tags=["management"])
 
@@ -55,6 +61,63 @@ def _recalculate_initiative(db: Session, initiative: Initiative, user: User, jus
         initiative.progress_verification_note = justification
         initiative.status = "Completo" if values and all(v >= 100 for v in values) else "En desarrollo"
         db.add(initiative)
+
+
+
+
+def _initiative_kpis(db: Session, initiative: Initiative) -> list[dict]:
+    links = list(db.scalars(
+        select(TraceabilityRecord).where(
+            TraceabilityRecord.from_type == "initiative",
+            TraceabilityRecord.from_key == initiative.code,
+            TraceabilityRecord.to_type == "kpi",
+            TraceabilityRecord.relation == "measured_by",
+        )
+    ).all())
+    codes = [x.to_key for x in links]
+    if not codes:
+        return []
+    rows = list(db.scalars(
+        select(KPI)
+        .options(selectinload(KPI.formula), selectinload(KPI.objective), selectinload(KPI.dimension))
+        .where(KPI.code.in_(codes))
+        .order_by(KPI.code)
+    ).all())
+    kr_links = list(db.scalars(
+        select(TraceabilityRecord).where(
+            TraceabilityRecord.to_type == "kpi",
+            TraceabilityRecord.to_key.in_(codes),
+            TraceabilityRecord.from_type == "key_result",
+            TraceabilityRecord.relation == "operationalized_by",
+        )
+    ).all())
+    by_kpi: dict[str, list[str]] = {}
+    for link in kr_links:
+        by_kpi.setdefault(link.to_key, []).append(link.from_key)
+    payload = []
+    for k in rows:
+        formula = k.formula
+        payload.append({
+            "id": k.id,
+            "code": k.code,
+            "title": k.title,
+            "objective_code": k.objective.code if k.objective else None,
+            "dimension_code": k.dimension.code if k.dimension else None,
+            "direction": k.direction,
+            "current": k.current_value,
+            "target": k.target_value,
+            "unit": k.unit,
+            "weight": k.weight,
+            "normalized": normalize_kpi(k.current_value, k.target_value, k.direction),
+            "kr_codes": sorted(by_kpi.get(k.code, [])),
+            "formula": {
+                "type": formula.formula_type if formula else "direct",
+                "expression": formula.expression if formula else FORMULA_LABELS["direct"],
+                "required_inputs": formula_inputs(formula.formula_type if formula else "direct"),
+                "data_source_type": formula.data_source_type if formula else "manual",
+            },
+        })
+    return payload
 
 
 def _evidence_dict(row: EvidenceUpload) -> dict:
@@ -100,6 +163,18 @@ def management_initiative(code: str, user: User = Depends(get_current_user), db:
             .order_by(EvidenceUpload.uploaded_at.desc())
         ).all())
     payload["uploads"] = [_evidence_dict(e) for e in uploads]
+    payload["kpis"] = _initiative_kpis(db, initiative)
+    payload["key_result_codes"] = sorted({
+        row.to_key for row in db.scalars(
+            select(TraceabilityRecord).where(
+                TraceabilityRecord.from_type == "initiative",
+                TraceabilityRecord.from_key == initiative.code,
+                TraceabilityRecord.to_type == "key_result",
+                TraceabilityRecord.relation == "contributes_to",
+                TraceabilityRecord.source.in_(["platform_template", "platform_management"]),
+            )
+        ).all()
+    })
     return payload
 
 
@@ -213,6 +288,60 @@ async def upload_evidence(
     db.commit()
     row = db.scalar(select(EvidenceUpload).options(selectinload(EvidenceUpload.uploaded_by)).where(EvidenceUpload.id == row.id))
     return _evidence_dict(row)
+
+
+
+
+@router.post("/initiatives/{code}/kpis/{kpi_code}/measurements", status_code=201)
+def create_kpi_measurement(
+    code: str,
+    kpi_code: str,
+    payload: KPIMeasurementRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ensure_initiative_access(user, code)
+    initiative = db.scalar(select(Initiative).where(Initiative.code == code))
+    if not initiative:
+        raise HTTPException(status_code=404, detail="Iniciativa no encontrada")
+    link = db.scalar(select(TraceabilityRecord).where(
+        TraceabilityRecord.from_type == "initiative",
+        TraceabilityRecord.from_key == code,
+        TraceabilityRecord.to_type == "kpi",
+        TraceabilityRecord.to_key == kpi_code,
+        TraceabilityRecord.relation == "measured_by",
+    ))
+    if not link:
+        raise HTTPException(status_code=404, detail="El KPI no está vinculado a esta iniciativa")
+    kpi = db.scalar(select(KPI).where(KPI.code == kpi_code))
+    if not kpi:
+        raise HTTPException(status_code=404, detail="KPI no encontrado")
+    try:
+        measurement = record_measurement(
+            db,
+            kpi=kpi,
+            initiative_id=initiative.id,
+            inputs=payload.inputs,
+            note=payload.note,
+            user_id=user.id,
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.flush()
+    db.add(TraceabilityRecord(
+        from_type="initiative", from_key=code, to_type="kpi_measurement", to_key=str(measurement.id),
+        relation="updates", source="platform_management", note=payload.note.strip(),
+    ))
+    db.commit()
+    db.refresh(measurement)
+    return {
+        "ok": True,
+        "measurement_id": measurement.id,
+        "kpi_code": kpi.code,
+        "measured_value": measurement.measured_value,
+        "normalized": normalize_kpi(kpi.current_value, kpi.target_value, kpi.direction),
+        "measured_at": measurement.measured_at,
+    }
 
 
 @router.get("/evidence/{evidence_id}/download")

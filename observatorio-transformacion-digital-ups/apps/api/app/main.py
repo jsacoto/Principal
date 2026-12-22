@@ -19,8 +19,9 @@ from .routers.model import router as model_router
 from .routers.observatory import router as observatory_router
 from .seed import seed_database
 from .services.auth_seed import seed_initial_admin
+from .data.notion_progress_2026_12 import apply_snapshot
 
-PLATFORM_VERSION = "3.1.0"
+PLATFORM_VERSION = "3.2.0"
 API_CONTRACT_VERSION = "1.0.0"
 API_PREFIX = "/api/v1"
 LEGACY_API_PREFIX = "/api"
@@ -45,6 +46,7 @@ async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         seed_database(db)
         seed_initial_admin(db)
+        apply_snapshot(db)
     yield
 
 

@@ -184,6 +184,41 @@ class KPI(Base):
 
     dimension: Mapped[Dimension | None] = relationship()
     objective: Mapped[Objective | None] = relationship()
+    formula: Mapped["KPIFormula | None"] = relationship(back_populates="kpi", cascade="all, delete-orphan", uselist=False)
+    measurements: Mapped[list["KPIMeasurement"]] = relationship(back_populates="kpi", cascade="all, delete-orphan")
+
+
+class KPIFormula(Base):
+    __tablename__ = "kpi_formulas"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kpi_id: Mapped[int] = mapped_column(ForeignKey("kpis.id", ondelete="CASCADE"), unique=True, index=True)
+    formula_type: Mapped[str] = mapped_column(String(40), default="direct")
+    expression: Mapped[str] = mapped_column(Text, default="valor")
+    input_schema: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    data_source_type: Mapped[str] = mapped_column(String(30), default="manual")
+    data_source_config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive, onupdate=utcnow_naive)
+
+    kpi: Mapped[KPI] = relationship(back_populates="formula")
+
+
+class KPIMeasurement(Base):
+    __tablename__ = "kpi_measurements"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kpi_id: Mapped[int] = mapped_column(ForeignKey("kpis.id", ondelete="CASCADE"), index=True)
+    initiative_id: Mapped[int | None] = mapped_column(ForeignKey("initiatives.id", ondelete="SET NULL"), nullable=True, index=True)
+    measured_value: Mapped[float] = mapped_column(Float)
+    normalized_value: Mapped[float] = mapped_column(Float)
+    inputs: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    measured_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow_naive, index=True)
+
+    kpi: Mapped[KPI] = relationship(back_populates="measurements")
+    initiative: Mapped[Initiative | None] = relationship()
+    created_by: Mapped["User"] = relationship()
 
 
 class TraceabilityRecord(Base):
