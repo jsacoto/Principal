@@ -188,6 +188,27 @@ class InitiativeActivityCreate(BaseModel):
     responsible_email: str = Field(default="", max_length=320)
 
 
+class InitiativeKPISelection(BaseModel):
+    kpi_code: str = Field(min_length=1, max_length=24)
+    kr_codes: list[str] = []
+    relation_weight: float = Field(default=1.0, gt=0)
+
+
+class InitiativeKPINew(BaseModel):
+    code: str = Field(min_length=1, max_length=24, pattern=r"^[A-Za-z0-9._-]+$")
+    title: str = Field(min_length=3, max_length=500)
+    direction: Literal["higher_is_better", "lower_is_better"] = "higher_is_better"
+    target_value: float
+    current_value: float = 0.0
+    unit: str = Field(default="ratio", max_length=40)
+    weight: float = Field(default=0.1, gt=0)
+    formula_type: Literal["direct", "percentage", "ratio", "difference", "reduction_percentage"] = "direct"
+    expression: str = Field(default="valor", max_length=500)
+    input_schema: dict = {}
+    kr_codes: list[str] = []
+    relation_weight: float = Field(default=1.0, gt=0)
+
+
 class InitiativeCreateRequest(BaseModel):
     code: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9._-]+$")
     objective_code: Literal["O1", "O2", "O3", "O4", "O5"]
@@ -198,6 +219,14 @@ class InitiativeCreateRequest(BaseModel):
     status: str = Field(default="Por Iniciar", max_length=60)
     contributions: dict[str, int]
     activities: list[InitiativeActivityCreate] = []
+    key_result_codes: list[str] = []
+    existing_kpis: list[InitiativeKPISelection] = []
+    new_kpis: list[InitiativeKPINew] = []
+
+
+class KPIMeasurementRequest(BaseModel):
+    inputs: dict[str, float]
+    note: str = Field(min_length=3, max_length=4000)
 
 
 class ScheduleForecastResponse(BaseModel):
