@@ -224,6 +224,12 @@ class InitiativeCreateRequest(BaseModel):
     new_kpis: list[InitiativeKPINew] = []
 
 
+class InitiativeMetricsConfigRequest(BaseModel):
+    key_result_codes: list[str] = []
+    existing_kpis: list[InitiativeKPISelection] = []
+    new_kpis: list[InitiativeKPINew] = []
+
+
 class KPIMeasurementRequest(BaseModel):
     inputs: dict[str, float]
     note: str = Field(min_length=3, max_length=4000)
