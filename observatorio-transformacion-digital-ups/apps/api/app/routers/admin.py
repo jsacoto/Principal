@@ -22,7 +22,7 @@ from ..models import (
     User,
     UserInitiativePermission,
 )
-from ..schemas import AdminUserCreateRequest, AdminUserUpdateRequest, InitiativeCreateRequest
+from ..schemas import AdminUserCreateRequest, AdminUserUpdateRequest, InitiativeCreateRequest, InitiativeMetricsConfigRequest
 from ..services.auth import hash_password, require_admin
 from ..services.kpi_automation import upsert_formula
 
@@ -322,3 +322,102 @@ def create_initiative(payload: InitiativeCreateRequest, admin: User = Depends(re
 
     db.commit()
     return {"ok": True, "initiative": {"code": code, "title": title, "reported_progress": reported_progress}}
+
+
+@router.post("/initiatives/{code}/metrics")
+def configure_initiative_metrics(
+    code: str,
+    payload: InitiativeMetricsConfigRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    initiative = db.scalar(select(Initiative).options(selectinload(Initiative.objective)).where(Initiative.code == code))
+    if not initiative:
+        raise HTTPException(status_code=404, detail="Iniciativa no encontrada")
+    if not initiative.objective:
+        raise HTTPException(status_code=400, detail="La iniciativa no tiene objetivo asociado")
+    objective = initiative.objective
+    dimensions = {d.code: d for d in db.scalars(select(Dimension).order_by(Dimension.code)).all()}
+    valid_krs = {kr.code: kr for kr in db.scalars(select(KeyResult).where(KeyResult.objective_id == objective.id)).all()}
+    selected_krs = sorted({x.strip() for x in payload.key_result_codes if x.strip()})
+    missing_krs = [x for x in selected_krs if x not in valid_krs]
+    if missing_krs:
+        raise HTTPException(status_code=400, detail=f"KR no pertenecen al objetivo {objective.code}: {', '.join(missing_krs)}")
+
+    # Sustituye únicamente relaciones de configuración creadas desde la plataforma.
+    old_links = list(db.scalars(select(TraceabilityRecord).where(
+        TraceabilityRecord.from_type == "initiative",
+        TraceabilityRecord.from_key == code,
+        TraceabilityRecord.to_type.in_(["key_result", "kpi"]),
+        TraceabilityRecord.source.in_(["platform_template", "platform_management"]),
+    )).all())
+    for row in old_links:
+        db.delete(row)
+    db.flush()
+
+    for kr_code in selected_krs:
+        db.add(TraceabilityRecord(
+            from_type="initiative", from_key=code, to_type="key_result", to_key=kr_code,
+            relation="contributes_to", source="platform_management", note=f"Configurado por {admin.email}"
+        ))
+
+    for selection in payload.existing_kpis:
+        kpi = db.scalar(select(KPI).where(KPI.code == selection.kpi_code))
+        if not kpi:
+            raise HTTPException(status_code=400, detail=f"KPI inexistente: {selection.kpi_code}")
+        db.add(TraceabilityRecord(
+            from_type="initiative", from_key=code, to_type="kpi", to_key=kpi.code,
+            relation="measured_by", source="platform_management", note=f"Configurado por {admin.email}"
+        ))
+        for kr_code in sorted(set(selection.kr_codes or selected_krs)):
+            if kr_code not in valid_krs:
+                raise HTTPException(status_code=400, detail=f"KR inválido para KPI {kpi.code}: {kr_code}")
+            db.add(TraceabilityRecord(
+                from_type="key_result", from_key=kr_code, to_type="kpi", to_key=kpi.code,
+                relation="operationalized_by", weight=selection.relation_weight, source="platform_management"
+            ))
+
+    for new_kpi in payload.new_kpis:
+        if db.scalar(select(KPI).where(KPI.code == new_kpi.code)):
+            raise HTTPException(status_code=409, detail=f"Ya existe el KPI {new_kpi.code}")
+        contribution = db.scalar(
+            select(InitiativeDimension)
+            .where(InitiativeDimension.initiative_id == initiative.id, InitiativeDimension.contribution_level > 0)
+            .order_by(InitiativeDimension.contribution_level.desc())
+        )
+        dimension = db.get(Dimension, contribution.dimension_id) if contribution else None
+        kpi = KPI(
+            code=new_kpi.code.strip(),
+            title=new_kpi.title.strip(),
+            dimension_id=dimension.id if dimension else None,
+            objective_id=objective.id,
+            direction=new_kpi.direction,
+            current_value=new_kpi.current_value,
+            target_value=new_kpi.target_value,
+            unit=new_kpi.unit.strip(),
+            weight=new_kpi.weight,
+            source="platform_created",
+        )
+        db.add(kpi)
+        db.flush()
+        upsert_formula(db, kpi, new_kpi.formula_type, new_kpi.expression, new_kpi.input_schema, admin.id)
+        db.add(TraceabilityRecord(
+            from_type="initiative", from_key=code, to_type="kpi", to_key=kpi.code,
+            relation="measured_by", source="platform_management", note=f"Creado por {admin.email}"
+        ))
+        for kr_code in sorted(set(new_kpi.kr_codes or selected_krs)):
+            if kr_code not in valid_krs:
+                raise HTTPException(status_code=400, detail=f"KR inválido para KPI {kpi.code}: {kr_code}")
+            db.add(TraceabilityRecord(
+                from_type="key_result", from_key=kr_code, to_type="kpi", to_key=kpi.code,
+                relation="operationalized_by", weight=new_kpi.relation_weight, source="platform_management"
+            ))
+
+    db.commit()
+    return {
+        "ok": True,
+        "initiative_code": code,
+        "objective_code": objective.code,
+        "key_result_codes": selected_krs,
+        "kpi_codes": sorted({x.kpi_code for x in payload.existing_kpis} | {x.code for x in payload.new_kpis}),
+    }
