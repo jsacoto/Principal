@@ -77,7 +77,9 @@ def compute_layers(db: Session, scope: str = "all", progress_override: dict[str,
             score = 0.0
         else:
             normalized = [
-                derived_kr_scores.get(kr.code, normalize_kr(kr.current_value, kr.target_value, kr.direction))
+                derived_kr_scores[kr.code]
+                if kr.code in derived_kr_scores
+                else normalize_kr(kr.current_value, kr.target_value, kr.direction)
                 for kr in krs
             ]
             for kr, value in zip(krs, normalized):
