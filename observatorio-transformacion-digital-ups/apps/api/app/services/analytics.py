@@ -63,7 +63,9 @@ def compute_layers(db: Session, scope: str = "all", progress_override: dict[str,
     dim_weights = [d.weight for d in dimensions]
     igmd_value = igmd(dimension_results, dim_weights)
 
-    kpis = list(db.scalars(select(KPI).order_by(KPI.code)).all())
+    all_kpis = list(db.scalars(select(KPI).order_by(KPI.code)).all())
+    operational_kpis = [k for k in all_kpis if k.source != "demo_seed"]
+    kpis = operational_kpis if operational_kpis else all_kpis
     normalized_by_kpi = {k.code: normalize_kpi(k.current_value, k.target_value, k.direction) for k in kpis}
     derived_kr_scores = derive_kr_compliance_from_kpis(db, normalized_by_kpi)
 
