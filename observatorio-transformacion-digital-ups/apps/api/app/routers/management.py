@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from ..config import get_settings
+from ..engine import normalize_kpi
 from ..database import get_db
 from ..models import (
     Activity,
@@ -107,7 +108,7 @@ def _initiative_kpis(db: Session, initiative: Initiative) -> list[dict]:
             "target": k.target_value,
             "unit": k.unit,
             "weight": k.weight,
-            "normalized": __import__("app.engine", fromlist=["normalize_kpi"]).normalize_kpi(k.current_value, k.target_value, k.direction),
+            "normalized": normalize_kpi(k.current_value, k.target_value, k.direction),
             "kr_codes": sorted(by_kpi.get(k.code, [])),
             "formula": {
                 "type": formula.formula_type if formula else "direct",
@@ -163,6 +164,17 @@ def management_initiative(code: str, user: User = Depends(get_current_user), db:
         ).all())
     payload["uploads"] = [_evidence_dict(e) for e in uploads]
     payload["kpis"] = _initiative_kpis(db, initiative)
+    payload["key_result_codes"] = sorted({
+        row.to_key for row in db.scalars(
+            select(TraceabilityRecord).where(
+                TraceabilityRecord.from_type == "initiative",
+                TraceabilityRecord.from_key == initiative.code,
+                TraceabilityRecord.to_type == "key_result",
+                TraceabilityRecord.relation == "contributes_to",
+                TraceabilityRecord.source.in_(["platform_template", "platform_management"]),
+            )
+        ).all()
+    })
     return payload
 
 
@@ -322,7 +334,6 @@ def create_kpi_measurement(
     ))
     db.commit()
     db.refresh(measurement)
-    from ..engine import normalize_kpi
     return {
         "ok": True,
         "measurement_id": measurement.id,
