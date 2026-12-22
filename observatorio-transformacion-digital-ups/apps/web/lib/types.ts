@@ -151,6 +151,7 @@ export type InitiativeKPI = {
 export type ManagedInitiative = Initiative & {
   uploads?: EvidenceUpload[];
   kpis?: InitiativeKPI[];
+  key_result_codes?: string[];
 };
 
 export type AdminUser = AuthUser & {
