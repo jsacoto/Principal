@@ -37,3 +37,34 @@ NOTION_PROGRESS = {
     "25": 71.25,
     "26": 99.55,
 }
+
+
+def apply_snapshot(db) -> int:
+    """Actualiza el avance reportado desde Notion sin pisar una verificación manual posterior."""
+    from datetime import datetime
+    from sqlalchemy import select
+    from ..models import Initiative
+
+    snapshot_at = datetime.fromisoformat(SNAPSHOT_DATE)
+    updated = 0
+    for code, progress in NOTION_PROGRESS.items():
+        initiative = db.scalar(select(Initiative).where(Initiative.code == code))
+        if not initiative:
+            continue
+        if initiative.data_origin != "notion_snapshot":
+            continue
+        if initiative.progress_verified_at and initiative.progress_verified_at > snapshot_at:
+            continue
+        initiative.reported_progress = float(progress)
+        # Una verificación derivada del snapshot/actividades anterior no debe prevalecer
+        # sobre una actualización Notion más reciente.
+        if not initiative.progress_verified_at or initiative.progress_verified_at <= snapshot_at:
+            initiative.verified_progress = None
+            initiative.progress_verified_by = None
+            initiative.progress_verification_note = ""
+        initiative.last_synced_at = snapshot_at
+        db.add(initiative)
+        updated += 1
+    if updated:
+        db.commit()
+    return updated
