@@ -9,6 +9,7 @@ from ..engine import (
     normalize_kpi, normalize_kr, objective_compliance, prioritize_gaps
 )
 from ..models import Dimension, Initiative, InitiativeDimension, KPI, Objective
+from .kpi_automation import derive_kr_compliance_from_kpis
 
 
 def _load_initiatives(db: Session, scope: str = "all") -> list[Initiative]:
@@ -62,6 +63,10 @@ def compute_layers(db: Session, scope: str = "all", progress_override: dict[str,
     dim_weights = [d.weight for d in dimensions]
     igmd_value = igmd(dimension_results, dim_weights)
 
+    kpis = list(db.scalars(select(KPI).order_by(KPI.code)).all())
+    normalized_by_kpi = {k.code: normalize_kpi(k.current_value, k.target_value, k.direction) for k in kpis}
+    derived_kr_scores = derive_kr_compliance_from_kpis(db, normalized_by_kpi)
+
     objectives = list(db.scalars(select(Objective).options(selectinload(Objective.key_results)).order_by(Objective.code)).all())
     objective_scores: list[float] = []
     objective_details: list[dict] = []
@@ -71,7 +76,10 @@ def compute_layers(db: Session, scope: str = "all", progress_override: dict[str,
         if not krs:
             score = 0.0
         else:
-            normalized = [normalize_kr(kr.current_value, kr.target_value, kr.direction) for kr in krs]
+            normalized = [
+                derived_kr_scores.get(kr.code, normalize_kr(kr.current_value, kr.target_value, kr.direction))
+                for kr in krs
+            ]
             for kr, value in zip(krs, normalized):
                 kr_scores[kr.code] = value
             weights = [kr.weight for kr in krs]
@@ -93,8 +101,7 @@ def compute_layers(db: Session, scope: str = "all", progress_override: dict[str,
         obj_weights = [w / total_obj for w in obj_weights]
     ioc_value, ioc5_value = ioc(objective_scores, obj_weights)
 
-    kpis = list(db.scalars(select(KPI).order_by(KPI.code)).all())
-    normalized_kpis = [normalize_kpi(k.current_value, k.target_value, k.direction) for k in kpis]
+    normalized_kpis = [normalized_by_kpi[k.code] for k in kpis]
     kpi_weights = [k.weight for k in kpis]
     total_kpi = sum(kpi_weights)
     if kpis and abs(total_kpi - 1.0) > 1e-6:
@@ -164,7 +171,7 @@ def executive_summary(db: Session, scope: str = "all") -> dict:
         "data_notes": [
             "Las iniciativas y actividades provienen de una instantánea de la cartera Notion al 2026-10-16.",
             "La matriz I(i,d) incluida es provisional y editable; los valores no validados se identifican como tales.",
-            "Los KRs y KPIs incluidos son datos mock de arranque para demostrar el motor; no deben interpretarse como mediciones oficiales UPS.",
+            "Los KRs/KPIs heredados del seed siguen siendo de referencia; los KPI creados o medidos desde Gestión son trazables y actualizan automáticamente KR/OKR, IOC, IKO e IGTD.",
             "La vista Modelo 16 agrega 1.a/1.b, 3.a/3.b y 8.a/8.b bajo sus números institucionales para conservar exactamente 16 iniciativas conceptuales.",
         ],
     }
